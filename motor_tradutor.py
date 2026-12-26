@@ -433,6 +433,79 @@ class TradutorPastaGDScript:
 
         print("\nProcesso finalizado com sucesso!")
 
+    def preparar_traducao(self, caminho_pasta, incluir_subpastas=False):
+        if not os.path.isdir(caminho_pasta):
+            raise FileNotFoundError(f"A pasta '{caminho_pasta}' não existe.")
+
+        arquivos_gd = []
+        if incluir_subpastas:
+            for raiz, _, arquivos in os.walk(caminho_pasta):
+                if "traduzidos_en" in raiz:
+                    continue
+                for arq in arquivos:
+                    if arq.endswith(".gd"):
+                        arquivos_gd.append(os.path.join(raiz, arq))
+        else:
+            for arq in os.listdir(caminho_pasta):
+                caminho_completo = os.path.join(caminho_pasta, arq)
+                if os.path.isfile(caminho_completo) and arq.endswith(".gd"):
+                    arquivos_gd.append(caminho_completo)
+
+        if not arquivos_gd:
+            raise ValueError("Nenhum arquivo .gd encontrado nessa pasta.")
+
+        self.conteudos_arquivos = {}
+        todos_identificadores = set()
+        todos_textos = []
+
+        for caminho in arquivos_gd:
+            with open(caminho, 'r', encoding='utf-8') as f:
+                codigo = f.read()
+                self.conteudos_arquivos[caminho] = codigo
+                nomes, textos = self._extrair_itens_do_codigo(codigo)
+                todos_identificadores.update(nomes)
+                todos_textos.extend(textos)
+
+        mapa_frases = {}
+        for nome in todos_identificadores:
+            frase = re.sub(r'([a-z])([A-Z])', r'\1 \2', nome).replace("_", " ").strip()
+            mapa_frases[nome] = frase
+            todos_textos.append(frase)
+
+        self._traduzir_em_lote(todos_textos)
+
+        self.mapa_global_identificadores = {}
+        for nome, frase in sorted(mapa_frases.items()):
+            traducao_bruta = self.cache_traducoes.get(frase, frase)
+            novo_nome = self._formatar_identificador(traducao_bruta)
+            if novo_nome in IGNORAR_PALAVRAS:
+                novo_nome = f"{novo_nome}_custom"
+            self.mapa_global_identificadores[nome] = novo_nome
+
+        return self.mapa_global_identificadores
+
+    def salvar_arquivos_editados(self, caminho_pasta, mapa_final):
+        identificadores_ordenados = sorted(
+            mapa_final.items(),
+            key=lambda item: len(item[0]),
+            reverse=True
+        )
+
+        pasta_saida = os.path.join(caminho_pasta, f"traduzidos_{self.idioma_destino}")
+        os.makedirs(pasta_saida, exist_ok=True)
+
+        for caminho_orig, codigo_orig in self.conteudos_arquivos.items():
+            codigo_novo = self._aplicar_traducao_no_codigo(codigo_orig, identificadores_ordenados)
+            relativo = os.path.relpath(caminho_orig, caminho_pasta)
+            destino = os.path.join(pasta_saida, relativo)
+            os.makedirs(os.path.dirname(destino), exist_ok=True)
+
+            with open(destino, 'w', encoding='utf-8') as f:
+                f.write(codigo_novo)
+
+        return pasta_saida
+
+
 tradutor = TradutorPastaGDScript(idioma_destino='en')
 pasta_dos_scripts = r"C:\Users\Dell\Documents\platformer-godot-2d\Scripts"
 tradutor.traduzir_pasta(pasta_dos_scripts, incluir_subpastas=False)
